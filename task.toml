@@ -1,0 +1,41 @@
+schema_version = "1.1"
+
+[task]
+name = "libqueue/waitlist-logic-defects"
+description = "LibQueue is a library hold queue application whose waitlist and validation logic don't actually hold up. Returning a book checks it out to whoever joined the hold queue most recently instead of whoever has been waiting longest, since the queue pops from the end instead of shifting from the front. A base late fee like $19.99 drops a cent because the cent conversion uses Math.floor instead of proper rounding, and floating-point representation can land just under the intended integer. Archiving a book silently does nothing because the route compares a string ID against a numeric one, and separately, an archived book keeps counting toward the total catalog number even when the archive does succeed. Canceling a hold through the UI doesn't refresh the queue list until the page is manually reloaded, even though the cancellation itself succeeds on the backend, rapidly double-clicking \"Place Hold\" adds the same patron to the queue twice, and a hold queue with more than a couple of entries gets visually clipped with no scrollbar, hiding the rest of the names. Archived books can now be restored, but restoring one is supposed to be a pure undo of archiving it, and instead it silently wipes the book's entire hold queue, so anyone who was waiting in line loses their place the moment the book is archived and brought back, even seconds apart. Adding a new book with a title already active in the catalog is also accepted without complaint instead of being rejected, and the same rule is skipped again when restoring an archived book, so a book can be silently restored even after a different active book has since taken its exact title."
+authors = [{ name = "Jordan Ellis" }]
+keywords = ["react", "express", "library", "full-stack", "boundary", "floating-point", "layout", "race-condition"]
+
+[metadata]
+category = "bug-fix"
+task_family = "full-stack-defect-bundle"
+source_repo = "libqueue"
+base_commit = "a0dd7a447fb37b338e594a2ad33f32fd75f85d1f"
+fail_to_pass_count = 11
+pass_to_pass_count = 3
+skipped_meta_files = []
+
+[verifier]
+timeout_sec = 600.0
+user = "root"
+
+[verifier.env]
+
+[agent]
+timeout_sec = 1800.0
+user = "root"
+
+[solution]
+
+[solution.env]
+
+[environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+gpu_types = []
+allow_internet = true
+
+[environment.env]

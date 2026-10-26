@@ -1,0 +1,146 @@
+diff --git a/backend/server.js b/backend/server.js
+index ca14204..be99b13 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -24,11 +24,17 @@ app.post('/api/books', (req, res) => {
+   if (!title || !Number.isFinite(baseFee) || baseFee < 0) {
+     return res.status(400).json({ error: 'title and a non-negative fee are required' });
+   }
++  // A title only needs to be unique among books currently in the active
++  // catalog -- an archived book's old title is fair game again, since
++  // it's no longer shown or holdable.
++  if (store.isTitleTakenByAnotherActiveBook(title, null)) {
++    return res.status(409).json({ error: 'a book with that title is already in the catalog' });
++  }
+   res.status(201).json(store.enrichBook(store.createBook(title, baseFee)));
+ });
+ 
+ app.delete('/api/books/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
+   const book = store.findBook(id);
+   if (!book) {
+     return res.status(404).json({ error: `no book with id ${id}` });
+@@ -43,6 +49,13 @@ app.post('/api/books/:id/restore', (req, res) => {
+   if (!book) {
+     return res.status(404).json({ error: `no book with id ${id}` });
+   }
++  // Same uniqueness rule as adding a book -- but a restore must be
++  // compared against *other* active books, not the book's own current
++  // record, or bringing it back under the title it already has would
++  // wrongly be rejected as colliding with itself.
++  if (store.isTitleTakenByAnotherActiveBook(book.title, book.id)) {
++    return res.status(409).json({ error: 'a book with that title is already in the catalog' });
++  }
+   res.status(200).json(store.enrichBook(store.restoreBook(book)));
+ });
+ 
+diff --git a/backend/store.js b/backend/store.js
+index 0f87f7f..1463550 100644
+--- a/backend/store.js
++++ b/backend/store.js
+@@ -8,8 +8,14 @@ function findBook(id) {
+   return books.find((b) => b.id === id) || null;
+ }
+ 
++/**
++ * Round a book's base late fee to the nearest cent for display, rather
++ * than truncating. amount * 100 can land just under the intended integer
++ * due to floating-point representation (e.g. 19.99 * 100 ===
++ * 1998.9999999999998), and flooring that silently drops a cent.
++ */
+ function computeFee(book) {
+-  return Math.floor(book.baseFee * 100) / 100;
++  return Math.round(book.baseFee * 100) / 100;
+ }
+ 
+ function enrichBook(book) {
+@@ -28,7 +34,7 @@ function isTitleTakenByAnotherActiveBook(title, excludeId) {
+ 
+ function listActiveBooks() {
+   const enriched = books.map(enrichBook);
+-  const totalBooks = books.length;
++  const totalBooks = books.filter((b) => !b.archived).length;
+   return { books: enriched, totalBooks };
+ }
+ 
+@@ -47,9 +53,13 @@ function archiveBook(book) {
+   return book;
+ }
+ 
++/**
++ * Restore an archived book. This is a pure undo of archiving it -- the
++ * hold queue is untouched, since the people waiting on it didn't stop
++ * waiting just because the book was briefly archived.
++ */
+ function restoreBook(book) {
+   book.archived = false;
+-  book.holds = [];
+   return book;
+ }
+ 
+@@ -58,9 +68,14 @@ function checkoutBook(book, patron) {
+   return book;
+ }
+ 
++/**
++ * Return a book. The hold queue is first-come, first-served -- returning
++ * a book should check it out to whoever has been waiting longest, not
++ * whoever joined most recently.
++ */
+ function returnBook(book) {
+   if (book.holds.length > 0) {
+-    book.checkedOutTo = book.holds.pop();
++    book.checkedOutTo = book.holds.shift();
+   } else {
+     book.checkedOutTo = null;
+   }
+diff --git a/frontend/src/App.css b/frontend/src/App.css
+index f356c54..ecb5273 100644
+--- a/frontend/src/App.css
++++ b/frontend/src/App.css
+@@ -37,8 +37,6 @@
+ }
+ 
+ .hold-queue {
+-  max-height: 55px;
+-  overflow: hidden;
+   background: #f9f9f9;
+   padding: 5px;
+   border: 1px solid #e0e0e0;
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index d209fd1..e26409c 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,11 +1,19 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+ function BookCard({ book, patronValue, onPatronChange, onArchive, onReturn, onCheckoutOrHold, onCancelHold }) {
++  const isSubmittingRef = useRef(false);
++
+   async function handleSubmit(e) {
+     e.preventDefault();
+-    await onCheckoutOrHold(book.id, book.checkedOutTo != null);
++    if (isSubmittingRef.current) return;
++    isSubmittingRef.current = true;
++    try {
++      await onCheckoutOrHold(book.id, book.checkedOutTo != null);
++    } finally {
++      isSubmittingRef.current = false;
++    }
+   }
+ 
+   return (
+@@ -166,6 +174,9 @@ export default function App() {
+     setError('');
+     try {
+       await api.cancelHold(id, patron);
++      // Canceling a hold changes the queue this book shows, so the whole
++      // catalog is refreshed after it.
++      await fetchBooks();
+     } catch (err) {
+       setError(err.message);
+     }
